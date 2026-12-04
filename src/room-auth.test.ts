@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({ signIn: vi.fn() }));
 vi.mock('firebase/auth', () => ({ signInAnonymously: h.signIn }));
 import { ensureRoomIdentity, refreshRoomIdentity } from './room-auth';
 import type { Auth } from 'firebase/auth';
+import { currentOrAnonymousUser } from './musician-auth';
 beforeEach(() => { vi.useFakeTimers(); h.signIn.mockReset(); });
 afterEach(() => vi.useRealTimers());
 function fixture(uid = 'musician') {
@@ -20,6 +21,14 @@ it('reuses the existing UID and gets a valid token without creating or signing o
 it('creates an anonymous identity only on first initialization with no restored identity', async () => {
   const t = fixture(); t.state.currentUser = null; h.signIn.mockImplementation(async () => { t.state.currentUser = t.user; return { user: t.user }; });
   expect(await ensureRoomIdentity(t.auth, '')).toBe('musician'); expect(h.signIn).toHaveBeenCalledWith(t.auth);
+});
+it('shares anonymous sign-in between reporting and room startup so ownership identity cannot race', async () => {
+  const t = fixture(); t.state.currentUser = null; let finish!: (value: unknown) => void;
+  h.signIn.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const reporting = currentOrAnonymousUser(t.auth), room = ensureRoomIdentity(t.auth, '');
+  for (let n = 0; n < 10; n++) await Promise.resolve();
+  expect(h.signIn).toHaveBeenCalledOnce(); t.state.currentUser = t.user; finish({ user: t.user });
+  expect(await reporting).toBe(t.user); expect(await room).toBe('musician');
 });
 it('refuses a missing/changed identity rather than silently losing Master or controller ownership', async () => {
   const t = fixture('someone-else'); await expect(ensureRoomIdentity(t.auth, 'original-owner')).rejects.toMatchObject({ code: 'room/identity-changed' });

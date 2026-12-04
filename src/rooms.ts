@@ -10,6 +10,7 @@ import { recordSyncDiagnostic, diagnosticUploadsEnabled } from './sync-diagnosti
 import { startDiagnosticUpload } from './diagnostic-upload';
 import { validateSongbook } from './songbook';
 import { withDeadline } from './operation-timeout';
+import { captureErrorDetails } from './error-details';
 import { ensureRoomIdentity, refreshRoomIdentity, type RoomInitPhase } from './room-auth';
 import { subscribeRoomWithRecovery, type RoomRecoveryPhase, type RoomRecoveryDetails } from './room-subscription';
 const env = import.meta.env;
@@ -151,7 +152,10 @@ export class RoomService {
     this.cleanups.push(() => clearInterval(expiry));
     if (this.db) {
       this.cleanups.push(subscribeRoomWithRecovery<Room | null>({
-        subscribe: (value, error) => onValue(ref(this.db!, `rooms/${code}`), snapshot => value(snapshot.val()), error),
+        subscribe: (value, error) => onValue(ref(this.db!, `rooms/${code}`), snapshot => value(snapshot.val()), failure => {
+          if (watching) captureErrorDetails(failure, { stage: 'room subscription', room: code, backend: 'Firebase', startup: window.musicRoomStartupDiagnostics });
+          error(failure);
+        }),
         refresh: signal => {
           if (!this.auth) throw new Error('No authenticated musician session is available. Reload the app.');
           return refreshRoomIdentity(this.auth, this.uid, signal);

@@ -1,4 +1,5 @@
-import { signInAnonymously, type Auth, type User } from 'firebase/auth';
+import { type Auth, type User } from 'firebase/auth';
+import { currentOrAnonymousUser } from './musician-auth';
 import { operationError, withDeadline } from './operation-timeout';
 
 export type RoomInitPhase = 'authentication' | 'token' | 'clock';
@@ -16,7 +17,7 @@ export async function ensureRoomIdentity(auth: Auth, expected: string, phase?: (
       await auth.authStateReady();
       if (!alive || signal?.aborted) throw new DOMException('Operation cancelled.', 'AbortError');
       if (expected) { checkIdentity(auth, auth.currentUser, expected); return auth.currentUser; }
-      return auth.currentUser || (await signInAnonymously(auth)).user;
+      return currentOrAnonymousUser(auth);
     })(), 30000, 'room/authentication-timeout', signal);
   } finally { alive = false; }
   checkIdentity(auth, user, expected);

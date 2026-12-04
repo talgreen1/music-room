@@ -6,6 +6,25 @@
       ".read": false,
       ".write": false
     },
+    "roomErrors": {
+      ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      ".write": "auth != null && root.child('admins').child(auth.uid).val() === true && !newData.exists()",
+      "$uid": {
+        ".write": "auth != null && root.child('admins').child(auth.uid).val() === true && !newData.exists()",
+        "$slot": {
+          ".write": "auth != null && ((auth.uid === $uid && $slot.matches(/^([0-9]|1[0-9])$/) && newData.exists()) || (root.child('admins').child(auth.uid).val() === true && !newData.exists()))",
+          ".validate": "newData.hasChildren(['id','room','stage','createdAt','expiresAt','receivedAt','report']) && (!data.exists() || (newData.child('id').val() !== data.child('id').val() && data.child('receivedAt').val() <= now - 60000) || (newData.child('id').val() === data.child('id').val() && newData.child('room').val() === data.child('room').val() && newData.child('stage').val() === data.child('stage').val() && newData.child('createdAt').val() === data.child('createdAt').val() && newData.child('expiresAt').val() === data.child('expiresAt').val() && newData.child('report').val() === data.child('report').val()))",
+          "id": { ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{32}$/)" },
+          "room": { ".validate": "newData.isString() && newData.val().matches(/^[0-9]{6}$/)" },
+          "stage": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 120" },
+          "createdAt": { ".validate": "newData.isNumber() && newData.val() > now - 604800000 && newData.val() <= now + 60000" },
+          "expiresAt": { ".validate": "newData.isNumber() && newData.val() === newData.parent().child('createdAt').val() + 604800000 && newData.val() > now" },
+          "receivedAt": { ".validate": "newData.isNumber() && newData.val() >= now - 60000 && newData.val() <= now + 60000" },
+          "report": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 12000" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
     "syncDiagnostics": {
       ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
       ".write": "auth != null && root.child('admins').child(auth.uid).val() === true && !newData.exists()",

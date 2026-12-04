@@ -1,4 +1,5 @@
 import { copyText } from './clipboard';
+import { roomErrorQueue } from './error-reporting';
 export interface StartupTraceEntry { stage: string; at: number; elapsedMs: number }
 export interface ErrorContext { stage: string; room?: string; backend?: string; page?: number; startup?: readonly StartupTraceEntry[] }
 export function redactErrorText(value: string) {
@@ -36,7 +37,7 @@ export function createErrorDetails(error: unknown, context: ErrorContext) {
   const element = document.createElement('section'); element.className = 'error-details';
   const details = document.createElement('details'); details.open = true;
   const summary = document.createElement('summary'); summary.textContent = 'Error details';
-  const report = formatErrorDetails(error, context), text = document.createElement('pre'); text.textContent = report; text.tabIndex = 0;
+  const report = captureErrorDetails(error, context), text = document.createElement('pre'); text.textContent = report; text.tabIndex = 0;
   const copy = document.createElement('button'); copy.className = 'secondary copy-error'; copy.textContent = 'Copy error';
   const status = document.createElement('span'); status.setAttribute('role', 'status');
   copy.onclick = async () => {
@@ -44,4 +45,9 @@ export function createErrorDetails(error: unknown, context: ErrorContext) {
     if (element.isConnected) status.textContent = copied ? 'Error copied.' : 'Copy failed. Select the error details above and copy them manually.';
   };
   details.append(summary, text); element.append(details, copy, status); return element;
+}
+export function captureErrorDetails(error: unknown, context: ErrorContext) {
+  const report = formatErrorDetails(error, context);
+  roomErrorQueue.capture(report, context.room, context.stage);
+  return report;
 }
