@@ -16,7 +16,7 @@ it('replaces an initially denied listener once after credential refresh and a bo
   expect(t.subscriptions[0].off).toHaveBeenCalledOnce(); expect(t.refresh).toHaveBeenCalledOnce(); expect(t.error).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(249); expect(t.subscribe).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(1); expect(t.subscribe).toHaveBeenCalledTimes(2);
-  expect(t.recovery.mock.calls.flat()).toEqual(['authentication refresh', 'room subscription retry']);
+  expect(t.recovery.mock.calls.map(call => call[0])).toEqual(['authentication refresh', 'room subscription retry']);
   t.subscriptions[0].value('obsolete'); expect(t.value).not.toHaveBeenCalled();
   t.subscriptions[1].value('room'); expect(t.value).toHaveBeenCalledExactlyOnceWith('room');
 });
@@ -25,11 +25,24 @@ it('shows the final error without retry loops when permission remains denied', a
   const last = denied(); t.subscriptions[1].error(last); await vi.advanceTimersByTimeAsync(60000);
   expect(t.refresh).toHaveBeenCalledOnce(); expect(t.subscribe).toHaveBeenCalledTimes(2); expect(t.error).toHaveBeenCalledExactlyOnceWith(last);
 });
-it('does not refresh arbitrary network failures or later revocation/expiry after a room snapshot', () => {
+it('does not refresh arbitrary network failures', () => {
   const t = fixture(), network = Object.assign(new Error('offline'), { code: 'NETWORK_ERROR' }); t.subscriptions[0].error(network);
   expect(t.refresh).not.toHaveBeenCalled(); expect(t.error).toHaveBeenCalledWith(network);
-  stop(); const next = fixture(); next.subscriptions[0].value(null); next.subscriptions[0].error(denied());
-  expect(next.refresh).not.toHaveBeenCalled(); expect(next.error).toHaveBeenCalledOnce();
+});
+it('recovers a revoked listener after room data and never resets its one-retry budget after success', async () => {
+  const t = fixture(); t.subscriptions[0].value('room');
+  await vi.advanceTimersByTimeAsync(4200); t.subscriptions[0].error(denied());
+  expect(t.recovery).toHaveBeenCalledWith('authentication refresh', { afterSnapshot: true, elapsedMs: 4200 });
+  expect(t.error).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(250); t.subscriptions[1].value('restored');
+  const last = denied(); t.subscriptions[1].error(last); await vi.advanceTimersByTimeAsync(60000);
+  expect(t.refresh).toHaveBeenCalledOnce(); expect(t.subscribe).toHaveBeenCalledTimes(2);
+  expect(t.value.mock.calls.flat()).toEqual(['room', 'restored']); expect(t.error).toHaveBeenCalledExactlyOnceWith(last);
+});
+it('passes a missing room through after retry without retrying again', async () => {
+  const t = fixture(); t.subscriptions[0].value('room'); t.subscriptions[0].error(denied());
+  await vi.advanceTimersByTimeAsync(250); t.subscriptions[1].value(null);
+  expect(t.value).toHaveBeenLastCalledWith(null); expect(t.refresh).toHaveBeenCalledOnce();
 });
 it('cancels a pending refresh and its delayed retry when the room is left or replaced', async () => {
   const t = fixture(); let complete!: () => void; t.refresh.mockImplementation(() => new Promise<void>(resolve => { complete = resolve; }));

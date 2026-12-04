@@ -11,7 +11,7 @@ import { startDiagnosticUpload } from './diagnostic-upload';
 import { validateSongbook } from './songbook';
 import { withDeadline } from './operation-timeout';
 import { ensureRoomIdentity, refreshRoomIdentity, type RoomInitPhase } from './room-auth';
-import { subscribeRoomWithRecovery, type RoomRecoveryPhase } from './room-subscription';
+import { subscribeRoomWithRecovery, type RoomRecoveryPhase, type RoomRecoveryDetails } from './room-subscription';
 const env = import.meta.env;
 let emulatorsConnected = false;
 export const useEmulators = env.VITE_USE_FIREBASE_EMULATORS === 'true';
@@ -111,7 +111,7 @@ export class RoomService {
     }
     throw new Error('Could not reserve a room. Please try again.');
   }
-  watch(code: string, onRoom: (room: Room | null) => void, onConnection: (status: Connection) => void, onError: (error: unknown) => void, onRecovery?: (phase: RoomRecoveryPhase) => void) {
+  watch(code: string, onRoom: (room: Room | null) => void, onConnection: (status: Connection) => void, onError: (error: unknown) => void, onRecovery?: (phase: RoomRecoveryPhase, details: RoomRecoveryDetails) => void) {
     this.leave(); this.code = code; this.onRoom = onRoom;
     let watching = true; this.cleanups.push(() => { watching = false; });
     this.uploadToken = sessionStorage.getItem(`music-master-token:${code}`) || '';
@@ -156,7 +156,13 @@ export class RoomService {
           if (!this.auth) throw new Error('No authenticated musician session is available. Reload the app.');
           return refreshRoomIdentity(this.auth, this.uid, signal);
         },
-        value: accept, recovery: phase => { if (watching) onRecovery?.(phase); },
+        value: accept, recovery: (phase, details) => {
+          if (!watching) return;
+          // Retain the document, but stop writes until a replacement subscription supplies room data.
+          this.master = false; this.controlling = false; this.activeRoom = false;
+          this.diagnosticCleanup?.(); this.diagnosticCleanup = undefined;
+          onRecovery?.(phase, details);
+        },
         error: error => {
           if (!watching) return;
           this.master = false; this.controlling = false; this.activeRoom = false;

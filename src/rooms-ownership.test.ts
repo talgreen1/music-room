@@ -48,6 +48,25 @@ describe('Master ownership recovery', () => {
       emit(active); expect(service.isMaster(active)).toBe(true); expect(service.canControl()).toBe(true);
     }
   });
+  it('suspends writes on post-entry denial and restores only fresh controller grants', async () => {
+    vi.useFakeTimers();
+    const getIdToken = vi.fn().mockResolvedValue('test-token');
+    Object.assign(service, { auth: { authStateReady: async () => {}, currentUser: { uid: 'owner', getIdToken } }, connected: true });
+    const error = vi.fn(), recovering = vi.fn(); service.watch(code, vi.fn(), vi.fn(), error, recovering);
+    emit({ ...room(), controllers: { owner: true } }); expect(service.canControl()).toBe(true);
+    const oldSnapshot = subscriptions.get(`rooms/${code}`)!;
+    failures.get(`rooms/${code}`)!(Object.assign(new Error('revoked'), { code: 'PERMISSION_DENIED' }));
+    expect(service.canControl()).toBe(false);
+    await expect(service.control('request')).rejects.toThrow('Connect to an active room');
+    // publish returns without touching the backend while suspended.
+    await expect(service.publish({ page: 1, offset: 0, zoom: 1 })).resolves.toBeUndefined();
+    oldSnapshot({ val: () => ({ ...room(), controllers: { owner: true } }) }); expect(service.canControl()).toBe(false);
+    await vi.advanceTimersByTimeAsync(250); emit(room());
+    expect(service.canControl()).toBe(false); expect(error).not.toHaveBeenCalled(); expect(getIdToken).toHaveBeenCalledExactlyOnceWith(true);
+    emit({ ...room(), controllers: { owner: true } }); expect(service.canControl()).toBe(true); expect(service.isMaster(room())).toBe(false);
+    failures.get(`rooms/${code}`)!(Object.assign(new Error('revoked again'), { code: 'PERMISSION_DENIED' }));
+    expect(service.canControl()).toBe(false); expect(error).toHaveBeenCalledOnce(); expect(getIdToken).toHaveBeenCalledOnce();
+  });
   it('never grants ownership without both the matching identity and saved creator marker', () => {
     const active = room(); watch(false); emit(null); emit(active);
     expect(service.isMaster(active)).toBe(false); expect(service.canControl()).toBe(false);

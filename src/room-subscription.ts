@@ -1,16 +1,18 @@
 export type RoomRecoveryPhase = 'authentication refresh' | 'room subscription retry';
+export interface RoomRecoveryDetails { afterSnapshot: boolean; elapsedMs: number }
 interface Options<T> {
   subscribe: (value: (value: T) => void, error: (error: unknown) => void) => () => void;
   refresh: (signal: AbortSignal) => Promise<void>;
-  value: (value: T) => void; error: (error: unknown) => void; recovery?: (phase: RoomRecoveryPhase) => void;
+  value: (value: T) => void; error: (error: unknown) => void; recovery?: (phase: RoomRecoveryPhase, details: RoomRecoveryDetails) => void;
 }
 function permissionDenied(error: unknown) {
   const code = (error as { code?: unknown } | null)?.code;
   if (typeof code === 'string') return /^(?:database\/)?permission-denied$/i.test(code.replace(/_/g, '-'));
   return /permission[_ -]denied/i.test(error instanceof Error ? error.message : String(error));
 }
-/** Retry only an initial denied listener, once, without changing identity or access rules. */
+/** One denied-listener recovery per watch, including after data; never reset the retry budget on success. */
 export function subscribeRoomWithRecovery<T>(options: Options<T>) {
+  const started = Date.now();
   let live = true, hasValue = false, retried = false, epoch = 0;
   let unsubscribe: (() => void) | undefined, delay: ReturnType<typeof setTimeout> | undefined;
   const controller = new AbortController();
@@ -23,20 +25,20 @@ export function subscribeRoomWithRecovery<T>(options: Options<T>) {
       if (live && attempt === epoch) { hasValue = true; options.value(value); }
     }, error => {
       if (!live || attempt !== epoch) return;
-      if (hasValue || retried || !permissionDenied(error)) { fail(error); return; }
+      if (retried || !permissionDenied(error)) { fail(error); return; }
       retried = true; epoch++; unsubscribe?.(); unsubscribe = undefined;
       void (async () => {
         try {
-          options.recovery?.('authentication refresh');
+          options.recovery?.('authentication refresh', { afterSnapshot: hasValue, elapsedMs: Math.max(0, Date.now() - started) });
           await options.refresh(controller.signal);
           if (!live) return;
           // Let the refreshed credential propagate to the existing database connection.
           delay = setTimeout(() => {
             if (!live) return;
-            try { options.recovery?.('room subscription retry'); listen(); } catch (error) { fail(error); }
+            try { options.recovery?.('room subscription retry', { afterSnapshot: hasValue, elapsedMs: Math.max(0, Date.now() - started) }); listen(); } catch (error) { fail(error); }
           }, 250);
         } catch (cause) {
-          if (live) fail(Object.assign(new Error('Room access recovery failed after an initial PERMISSION_DENIED.', { cause }), { code: 'room/auth-recovery-failed' }));
+          if (live) fail(Object.assign(new Error('Room access recovery failed after PERMISSION_DENIED.', { cause }), { code: 'room/auth-recovery-failed' }));
         }
       })();
     });
