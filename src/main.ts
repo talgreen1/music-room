@@ -1,3 +1,4 @@
+import { createFileLoadReporter } from './file-load-report';
 import './style.css';
 import { showControlDialog, showControlRequests } from './control-dialog';
 import QRCode from 'qrcode';
@@ -193,6 +194,8 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
   viewer = new SongbookViewer($('#pdf'));
   startup.enter('room controls setup');
   viewer.onLinkError = error => reportError(error, 'PDF link navigation');
+  const recordFileLoad = createFileLoadReporter(code);
+  viewer.onImageLoad = url => { if (token === generation) recordFileLoad('Image', url); };
   const syncControl = document.createElement('label'); syncControl.className = 'sync-control'; syncControl.hidden = true;
   const syncCheckbox = document.createElement('input'); syncCheckbox.type = 'checkbox'; syncCheckbox.checked = true;
   syncControl.append(syncCheckbox, document.createTextNode('Master sync')); $('.toolbar').prepend(syncControl);
@@ -423,6 +426,7 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
                 if (!recoveryPhase) startup.enter(value.stage === 'download' ? 'PDF download' : 'PDF page preparation', 50000);
               }, transfer);
               await Promise.race([load, stalled]);
+              if (current()) recordFileLoad('PDF', route);
               if (number > 1 && current()) {
                 transfers.push(transfer.describe() + (route === fallback ? ' (Firebase Hosting)' : ''));
                 captureErrorDetails(new Error('Automatic PDF retry succeeded.'), { ...startup.context('PDF download recovery'), transfers });
