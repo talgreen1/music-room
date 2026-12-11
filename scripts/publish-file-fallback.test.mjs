@@ -40,7 +40,7 @@ function fixture(changeDuringPublish = false) {
       return new Response();
     }
     if (pathname.endsWith('/channels/live')) return Response.json({ release: { version: { name: old } } });
-    if (pathname.endsWith('/old/files')) return Response.json({ files: [{ path: path(1), hash }, { path: path(3), hash }] });
+    if (pathname.endsWith('/old/files')) return Response.json({ files: [{ path: '/__/firebase/init.js', hash }, { path: '/__/firebase/init.json', hash }, { path: path(1), hash }, { path: path(3), hash }] });
     if (pathname.endsWith('/versions')) return Response.json({ name: next });
     if (pathname.endsWith(':populateFiles')) {
       const incoming = JSON.parse(init.body).files;

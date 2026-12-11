@@ -332,3 +332,5 @@ Local verification (2026-11-27, `fix/room-auth-recovery`): type checking, all 23
 - [ ] Tombstone a file still pinned in an active room. Verify it survives reconciliation, then expires from the live copy after the room ends. Confirm Firebase Hosting usage, Actions usage and physical iPhone Safari behavior.
 
 Initial live backfill on the dedicated fallback site (2026-12-11) published seven files with billing disabled. All seven public responses matched their primary bytes. This used the maintainer's local Firebase session. Scheduled workflow authentication and physical iPhone acceptance remain pending.
+
+A repeat reconciliation with the live Hosting file list verified that the generated Firebase initialization entries do not trigger another release.

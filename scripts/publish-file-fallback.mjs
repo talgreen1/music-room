@@ -53,6 +53,8 @@ export async function publishMirror({ site, primary, token, snapshot, send = fet
       const query = new URLSearchParams({ status: 'ACTIVE', ...(token ? { pageToken: token } : {}) });
       const page = await api(current + '/files?' + query);
       for (const file of page.files || []) {
+        // Firebase generates these entries for every finalized version.
+        if (file.path === '/__/firebase/init.js' || file.path === '/__/firebase/init.json') continue;
         if (!assetPath.test(file.path) || !/^[a-f0-9]{64}$/.test(file.hash)) throw new Error('Unexpected file on the dedicated mirror site.');
         previous.set(file.path, file.hash);
       }
