@@ -16,6 +16,24 @@ async function room(masterId = 'settings-test') {
   assert.equal(response.status, 201); const value = await response.json(); codes.push(value.code); return value;
 }
 try {
+  // Error reporting works before joining any room, without granting room/Settings rights.
+  const errorSession = await fetch(`${base}/api/local-rooms/error-session`, { method: 'POST' });
+  assert.equal(errorSession.status, 200); const errorCookie = errorSession.headers.get('set-cookie').split(';')[0];
+  const reusedSession = await fetch(`${base}/api/local-rooms/error-session`, { method: 'POST', headers: { Cookie: errorCookie } });
+  assert.equal(reusedSession.status, 200); assert.equal(reusedSession.headers.get('set-cookie'), null, 'Reload must reuse a live report session.');
+  const errorAt = Date.now(), errorReport = { id: 'a'.repeat(32), room: '000000', stage: 'authentication', createdAt: errorAt, expiresAt: errorAt + 604800000, report: 'Redacted startup failure' };
+  const postError = (value, slot = '0', session = errorCookie) => fetch(`${base}/api/local-rooms/errors/${slot}`, { method: 'POST', headers: { Cookie: session, 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
+  assert.equal((await postError(errorReport, '0', '')).status, 401);
+  assert.equal((await postError(errorReport)).status, 200); assert.equal((await postError(errorReport)).status, 200);
+  assert.equal((await postError({ ...errorReport, id: 'b'.repeat(32) })).status, 400);
+  assert.equal((await postError({ ...errorReport, token: 'must-reject' }, '1')).status, 400);
+  assert.equal((await postError(errorReport, '20')).status, 400);
+  assert.equal((await fetch(`${base}/api/admin/errors`, { headers: { Cookie: errorCookie } })).status, 401);
+  assert.equal((await fetch(`${base}/api/admin/errors`, { method: 'DELETE', headers: { Cookie: errorCookie } })).status, 401);
+  const errorRecords = await (await request('/api/admin/errors')).json();
+  assert.equal(Object.values(errorRecords)[0]['0'].report, errorReport.report);
+  assert.equal((await request('/api/admin/errors', 'DELETE')).status, 200);
+  assert.deepEqual(await (await request('/api/admin/errors')).json(), {});
   const debugRoom = await room('diagnostic-test'), debugSession = 'd'.repeat(32);
   const report = { roomCreatedAt: debugRoom.room.createdAt, createdAt: Date.now(), updatedAt: Date.now(), expiresAt: 0, batch: 1, platform: 'ios', browser: 'safari', events: [{ event: 'pinch-start', at: Date.now() }] }; report.expiresAt = report.createdAt + 86400000;
   const geometry = { anchorPage: 113, anchorOffset: .5, anchorTop: 100000, anchorHeight: 1000, beforeTop: 50000, targetTop: 100500, actualTop: 100500, targetLeft: -20, actualLeft: 0, scrollHeight: 500000, viewportHeight: 800 };

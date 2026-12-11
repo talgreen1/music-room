@@ -4,6 +4,8 @@ import type { Plugin } from 'vite';
 import { MAX_ZOOM, MIN_ZOOM, type Room, type Position } from '../src/model';
 import { SongLibrary } from './song-library';
 import { DiagnosticStore } from './diagnostic-store';
+import { ErrorStore } from './error-store';
+import type { RoomErrorReport } from '../src/error-report';
 import type { DiagnosticReport } from '../src/diagnostic-report';
 import { roomUploads } from '../src/song-library';
 import { AdminSessions } from './admin-auth';
@@ -111,9 +113,9 @@ export class LocalRoomStore {
 const json = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body));
 };
-async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function body(req: IncomingMessage, limit = 16384): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = []; let size = 0;
-  for await (const chunk of req) { size += chunk.length; if (size > 16384) throw new Error('Request too large.'); chunks.push(Buffer.from(chunk)); }
+  for await (const chunk of req) { size += chunk.length; if (size > limit) throw new Error('Request too large.'); chunks.push(Buffer.from(chunk)); }
   const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected an object.');
   return parsed as Record<string, unknown>;
@@ -154,6 +156,8 @@ export function localRoomsPlugin(env: Record<string, string> = {}): Plugin {
   const store = new LocalRoomStore();
   const library = new SongLibrary();
   const diagnostics = new DiagnosticStore();
+  const errors = new ErrorStore();
+  const errorSessions = new Map<string, number>();
   const activeSongIds = () => new Set(Object.values(store.list()).flatMap(room => room.sheet ? [room.sheet.id] : []));
   const auth = env.MUSIC_ADMIN_PASSWORD ? new AdminSessions(env.MUSIC_ADMIN_PASSWORD) : undefined;
   let current: Songbook = { pdfUrl: env.VITE_PDF_URL || '/songbooks/songbook-2026-10.pdf', pdfVersion: env.VITE_PDF_VERSION || '2026-10', pdfTitle: env.VITE_PDF_TITLE || 'חוברת שירים' };
@@ -170,6 +174,21 @@ export function localRoomsPlugin(env: Record<string, string> = {}): Plugin {
           // Prevent other websites from creating/modifying local rooms through the browser.
           if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) { json(res, 403, { error: 'Origin not allowed.' }); return; }
           await loaded;
+          if (url.pathname === '/api/local-rooms/error-session' && req.method === 'POST') {
+            for (const [id, expires] of errorSessions) if (expires <= Date.now()) errorSessions.delete(id);
+            const existing = /(?:^|;\s*)music_errors=([a-f0-9]{32})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+            if (existing && errorSessions.has(existing)) { json(res, 200, { ok: true }); return; }
+            if (errorSessions.size >= 200) { json(res, 429, { error: 'Report session limit.' }); return; }
+            const id = randomBytes(16).toString('hex'); errorSessions.set(id, Date.now() + 86400000);
+            res.setHeader('Set-Cookie', `music_errors=${id}; HttpOnly; SameSite=Strict; Path=/api/local-rooms; Max-Age=86400`);
+            json(res, 200, { ok: true }); return;
+          }
+          const errorRoute = /^\/api\/local-rooms\/errors\/(\d+)$/.exec(url.pathname);
+          if (errorRoute && req.method === 'POST') {
+            const id = /(?:^|;\s*)music_errors=([a-f0-9]{32})(?:;|$)/.exec(req.headers.cookie || '')?.[1] || '';
+            if ((errorSessions.get(id) || 0) <= Date.now()) { json(res, 401, { error: 'Report session required.' }); return; }
+            await errors.save(id, errorRoute[1], await body(req, 65536) as unknown as RoomErrorReport); json(res, 200, { ok: true }); return;
+          }
           if (url.pathname === '/api/default-file' && req.method === 'GET') { json(res, 200, { id: await library.defaultFile() }); return; }
           if (url.pathname === '/api/songs' && req.method === 'GET') { json(res, 200, await library.list()); return; }
           if (url.pathname.startsWith('/api/sheets/') && req.method === 'GET') {
@@ -242,6 +261,8 @@ export function localRoomsPlugin(env: Record<string, string> = {}): Plugin {
               } catch (error) { json(res, 401, { error: (error as Error).message }); } return;
             }
             if (!auth.authorized(req.headers.cookie)) { json(res, 401, { error: 'Sign in to Settings.' }); return; }
+            if (url.pathname === '/api/admin/errors' && req.method === 'GET') { json(res, 200, await errors.read()); return; }
+            if (url.pathname === '/api/admin/errors' && req.method === 'DELETE') { await errors.clear(); json(res, 200, { ok: true }); return; }
             const diagnosticAdmin = /^\/api\/admin\/diagnostics\/(\d{6})$/.exec(url.pathname);
             if (diagnosticAdmin && req.method === 'GET') { json(res, 200, await diagnostics.read(diagnosticAdmin[1])); return; }
             if (diagnosticAdmin && req.method === 'DELETE') { await diagnostics.clear(diagnosticAdmin[1]); json(res, 200, { ok: true }); return; }

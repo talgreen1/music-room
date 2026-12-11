@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { shareIcon, copyIcon, searchIcon } from './icons';
 import { copyRoomUrl } from './clipboard';
 import { RoomService, cloudConfigured, localServerConfigured, songbook, type Connection } from './rooms';
+import type { RoomRecoveryPhase } from './room-subscription';
 import { validCode, type Room } from './model';
 import { SongbookViewer } from './viewer';
 import { PositionPublisher } from './sync';
@@ -20,7 +21,9 @@ import type { SearchResult } from './search';
 import { isPdfFile } from './sheets';
 import { showSheetDialog } from './sheet-dialog';
 import { RoomLoading } from './room-loading';
-import { createErrorDetails, redactErrorText } from './error-details';
+import { hostingFallbackUrl } from './file-fallback';
+import { PdfTransfer } from './pdf-transfer';
+import { captureErrorDetails, createErrorDetails, redactErrorText } from './error-details';
 import { operationError } from './operation-timeout';
 import { beginStartup, startupStage, type StartupGuard } from './startup';
 
@@ -124,6 +127,8 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
   controlsRoom = false; owner = false; following = true; connection = 'Connecting…';
   const attempt = new AbortController(); connectionAttempt = attempt;
   let hasConnected = false, receivedRoom = false, failed = false, connectionError = false;
+  let recoveryPhase: RoomRecoveryPhase | undefined;
+  let recoveryStarted = 0;
   const positionError = (error: unknown) => { if (token === generation) reportError(error, 'publish shared position'); };
   app.innerHTML = `<main class="session"><header class="room-header"><button id="leave" class="icon-button" aria-label="Leave room">←</button><div class="room-identity"><span class="small-label">ROOM ${safe(code)}</span><strong id="role">Joining your group…</strong></div><span id="connection" class="connection" role="status">Connecting…</span><button id="share" class="icon-button" aria-label="Share room" title="Share room">${shareIcon}</button></header>${!cloudConfigured ? localServerConfigured ? '<div class="demo-bar">LOCAL DEVELOPMENT · Shared across browsers</div>' : '<div class="demo-bar">BROWSER-ONLY DEMO · Same-browser tabs only</div>' : ''}<div id="notice" class="notice room-notice" role="alert" hidden></div><div id="pdf" class="pdf-host" tabindex="0" aria-label="Songbook"></div><nav class="toolbar" aria-label="Songbook controls"></nav></main><dialog id="share-dialog"><form method="dialog"><button class="dialog-close icon-button" aria-label="Close">×</button></form><p class="eyebrow">INVITE YOUR GROUP</p><h2>Room ${safe(code)}</h2><canvas id="qr"></canvas><p id="share-url"></p><div class="share-actions"><button id="native-share" class="icon-button" aria-label="Share room link" title="Share room link">${shareIcon}</button><button id="copy" class="icon-button" aria-label="Copy room link" title="Copy room link">${copyIcon}</button></div><p id="copy-status" role="status"></p></dialog>`;
   $('#leave').onclick = () => { history.pushState({}, '', '/'); home(); };
@@ -170,10 +175,13 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
   const pdfFrame = document.createElement('div'); pdfFrame.className = 'pdf-frame';
   $('#pdf').before(pdfFrame); pdfFrame.append($('#pdf'));
   $('#connection').textContent = 'Connecting…';
+  let rejectPdfStall: ((error: Error) => void) | undefined;
+  let failedPdfSource: string | undefined;
   const progress = new RoomLoading((error, stage) => {
     startup.protect(() => {
       if (token !== generation) return;
-      if (ready && room) { progress.stop(); connectionError = true; reportError(error, stage); startup.pause(); }
+      if (stage === 'document loading' && rejectPdfStall) { rejectPdfStall(error); return; }
+      if (ready && room && !recoveryPhase) { progress.stop(); connectionError = true; reportError(error, stage); startup.pause(); }
       else unavailable(stage === 'document loading' ? 'Could not open the songbook' : 'Could not join the room', error.message, error, stage);
     });
   });
@@ -292,7 +300,7 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
     const key = `${position.page}:${position.offset.toFixed(4)}:${(position.horizontal || 0).toFixed(4)}:${position.zoom}`;
     if (key !== lastPublished) { lastPublished = key; publishPosition(position); }
   };
-  const independent = () => canInteractWithDocument(ready, controlsRoom, following);
+  const independent = () => !recoveryPhase && canInteractWithDocument(ready, controlsRoom, following);
   const jump = (page: number) => { if (independent() && ready && Number.isFinite(page)) { viewer?.jump(page); const p = viewer?.position(); if (controlsRoom && p) publishPosition(p, true); } };
   function updateFollow() {
     scrollbarToggle?.update(controlsRoom, ready);
@@ -300,32 +308,35 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
     settingsButton.textContent = '☰';
     settingsButton.setAttribute('aria-label', 'Room menu'); settingsButton.title = 'Room menu';
     settingsButton.setAttribute('aria-haspopup', 'dialog'); settingsButton.setAttribute('aria-controls', menu.id); settingsButton.setAttribute('aria-expanded', String(menu.open));
-    rtl.disabled = !ready; searchButton.disabled = !ready;
-    syncControl.hidden = controlsRoom; syncCheckbox.disabled = !ready;
+    rtl.disabled = !ready || Boolean(recoveryPhase); searchButton.disabled = !ready || Boolean(recoveryPhase);
+    syncControl.hidden = controlsRoom; syncCheckbox.disabled = !ready || Boolean(recoveryPhase);
     $('#share').hidden = !owner;
-    controlLabel.hidden = owner; controlCheckbox.disabled = !ready || connection !== 'Connected';
+    controlLabel.hidden = owner; controlCheckbox.disabled = !ready || connection !== 'Connected' || Boolean(recoveryPhase);
     const requested = Boolean(room?.controlRequests?.[service.participantId()]);
     controlCheckbox.checked = controlsRoom || requested; pending.textContent = requested && !controlsRoom ? ' pending' : '';
     const requests = Object.keys(room?.controlRequests || {}).length;
     refreshRequests?.();
-    requestsButton.hidden = !owner || !requests; requestsButton.title = `Requests (${requests})`; requestsButton.setAttribute('aria-label', `Control requests (${requests})`);
+    requestsButton.hidden = !owner || !requests || Boolean(recoveryPhase); requestsButton.title = `Requests (${requests})`; requestsButton.setAttribute('aria-label', `Control requests (${requests})`);
     requestsButton.innerHTML = `<svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="7" r="4"/><path d="M1 21v-2a7 7 0 0 1 14 0v2m1-10 2 2 5-5"/></svg><span class="request-count">${requests}</span>`;
     $('#pdf').classList.toggle('locked', !independent());
     $('#pdf').classList.toggle('following', !controlsRoom && following);
     controls.refresh();
-    songsButton.hidden = false; songsButton.textContent = controlsRoom ? 'Select file/song' : 'View files/songs'; songsButton.disabled = !ready || connection !== 'Connected';
-    screenshots.hidden = false; screenshots.disabled = !ready || connection !== 'Connected';
-    pdfButton.hidden = !controlsRoom || !room?.sheet; pdfButton.disabled = !ready || connection !== 'Connected';
+    songsButton.hidden = false; songsButton.textContent = controlsRoom ? 'Select file/song' : 'View files/songs'; songsButton.disabled = !ready || connection !== 'Connected' || Boolean(recoveryPhase);
+    screenshots.hidden = false; screenshots.disabled = !ready || connection !== 'Connected' || Boolean(recoveryPhase);
+    pdfButton.hidden = !controlsRoom || !room?.sheet; pdfButton.disabled = !ready || connection !== 'Connected' || Boolean(recoveryPhase);
   }
   updateFollow();
   const recovery = document.createElement('section');
   recovery.className = 'room-recovery'; recovery.hidden = true;
   pdfFrame.before(recovery);
-  function unavailable(title: string, explanation: string, error: unknown = operationError('room/unavailable', explanation), stage = 'room lookup') {
+  function unavailable(title: string, explanation: string, error: unknown = operationError('room/unavailable', explanation), stage = 'room lookup', transfers?: string[]) {
     if (token !== generation) return;
     try {
-      failed = true; progress.stop();
-      ready = false; controlsRoom = false; viewer?.cancelFollow();
+      if (recoveryPhase && !transfers) startup.enter(`room subscription recovery failed (${Math.max(0, Date.now() - recoveryStarted)}ms recovery)`);
+      if (!transfers) failedPdfSource = undefined;
+      rejectPdfStall = undefined;
+      failed = true; if (!transfers) recoveryPhase = undefined; progress.stop();
+      ready = false; if (!transfers) controlsRoom = false; viewer?.cancelFollow();
       interruptPinch();
       viewer?.cancelLoad?.();
       sourceRevision++; loadingSource = ''; loadedSource = '';
@@ -333,21 +344,28 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
       scrollbarToggle?.update(false, false);
       orientation.hidden = true;
       dismissMenu();
-      $('#role').textContent = 'Room unavailable';
-      sync.reset(true);
+      if (!transfers) { $('#role').textContent = 'Room unavailable'; sync.reset(true); }
       pdfFrame.hidden = true;
       $('.toolbar').hidden = true;
       $<HTMLButtonElement>('#share').disabled = true;
       message('');
       recovery.innerHTML = `<h1>${safe(title)}</h1><p>${safe(redactErrorText(explanation))}</p><div class="recovery-actions"><button class="primary" id="retry-room">Try again</button><button class="secondary" id="back-home">Back to home</button></div>`;
-      recovery.querySelector('.recovery-actions')!.before(createErrorDetails(error, startup.context(stage)));
+      recovery.querySelector('.recovery-actions')!.before(createErrorDetails(error, { ...startup.context(stage), transfers }));
       recovery.hidden = false;
-      $('#retry-room').onclick = () => void openRoom(code);
+      const retry = $('#retry-room');
+      if (transfers) {
+        retry.textContent = 'Retry PDF';
+        retry.onclick = () => {
+          if (!room || recoveryPhase || token !== generation) return;
+          failedPdfSource = undefined;
+          void receive(room, true).catch(error => startup.fail(error));
+        };
+      } else retry.onclick = () => void openRoom(code);
       $('#back-home').onclick = () => { history.pushState({}, '', '/'); home(); };
-      startup.pause();
+      if (!recoveryPhase) startup.pause();
     } catch { startup.fail(error); }
   }
-  async function receive(next: Room | null) {
+  async function receive(next: Room | null, manualRetry = false) {
     if (token !== generation) return;
     if (!next) {
       receivedRoom = false;
@@ -359,9 +377,13 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
       return;
     }
     if ((next.position.sequence || 0) < lastSequence) return;
-    receivedRoom = true; failed = false; updateConnectionProgress();
-    if (!ready && !loadingSource) startup.enter('room data received', 35000);
+    const restored = Boolean(recoveryPhase);
+    if (restored) { startup.enter(`room subscription restored (${Math.max(0, Date.now() - recoveryStarted)}ms recovery)`, 35000); stage = 'room subscription'; }
+    receivedRoom = true; failed = false; recoveryPhase = undefined; updateConnectionProgress();
+    $('#connection').textContent = connection; $('#connection').classList.toggle('online', connection === 'Connected');
+    if (!ready && !loadingSource && !failedPdfSource) startup.enter('room data received', 35000);
     const first = !room; const previous = room?.position; room = next; const wasControl = controlsRoom; owner = service.isMaster(next); controlsRoom = service.canControl();
+    if (restored && ready && !publisher) publisher = new PositionPublisher(position => service.publish(position), positionError);
     if (wasControl !== controlsRoom) {
       interruptPinch();
       sync.reset(!controlsRoom); lastPublished = '';
@@ -371,7 +393,9 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
     $('#role').textContent = owner ? 'Master' : controlsRoom ? 'Controller' : 'Follower';
     searchButton.hidden = !controlsRoom;
     const source = next.sheet?.id || 'pdf';
+    if (failedPdfSource === source) { lastSequence = Math.max(lastSequence, next.position.sequence || 0); if (restored) startup.pause(); return; }
     if (first || (loadingSource ? source !== loadingSource : source !== loadedSource)) {
+      failedPdfSource = undefined; rejectPdfStall = undefined;
       interruptPinch();
       const revision = ++sourceRevision; loadingSource = source; ready = false; lastPublished = '';
       publisher?.stop(); publisher = undefined; updateFollow();
@@ -379,18 +403,58 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
       $<HTMLButtonElement>('#share').disabled = false;
       progress.startDocument(Boolean(next.sheet && !isPdfFile(next.sheet)));
       startup.enter('document loading', 50000);
+      const transfers: string[] = [];
+      const current = () => token === generation && revision === sourceRevision;
       try {
-        if (next.sheet && !isPdfFile(next.sheet)) await viewer!.loadSheet(next.sheet); else await viewer!.load(next.sheet && isPdfFile(next.sheet) ? next.sheet.pdfUrl : next.pdfUrl, value => {
-          if (token === generation && revision === sourceRevision) { progress.progress(value); startup.enter(value.stage === 'download' ? 'PDF download' : 'PDF page preparation', 50000); }
-        });
-        if (token !== generation || revision !== sourceRevision) return;
+        if (next.sheet && !isPdfFile(next.sheet)) await viewer!.loadSheet(next.sheet);
+        else {
+          const url = next.sheet ? next.sheet.pdfUrl : next.pdfUrl;
+          const fallback = hostingFallbackUrl(url);
+          const routes = fallback ? [url, fallback, url] : [url, url];
+          for (const [index, route] of routes.entries()) {
+            const number = index + 1;
+            const transfer = new PdfTransfer(number, manualRetry || number > 1);
+            let active = true;
+            const stalled = new Promise<never>((_, reject) => { rejectPdfStall = reject; });
+            try {
+              const load = viewer!.load(route, value => {
+                if (!active || !current()) return;
+                progress.progress(value);
+                if (!recoveryPhase) startup.enter(value.stage === 'download' ? 'PDF download' : 'PDF page preparation', 50000);
+              }, transfer);
+              await Promise.race([load, stalled]);
+              if (number > 1 && current()) {
+                transfers.push(transfer.describe() + (route === fallback ? ' (Firebase Hosting)' : ''));
+                captureErrorDetails(new Error('Automatic PDF retry succeeded.'), { ...startup.context('PDF download recovery'), transfers });
+              }
+              break;
+            } catch (error) {
+              if (!current()) return;
+              transfers.push(transfer.describe() + (route === fallback ? ' (Firebase Hosting)' : '') + ' - ' + errorText(error));
+              const status = transfer.status ?? (error as { status?: number })?.status;
+              const permanentResponse = status && status >= 400 && status < 500 && status !== 408 && status !== 429;
+              if (number === routes.length || transfer.preparing || (route !== fallback && permanentResponse)) throw error;
+              viewer!.cancelLoad();
+              progress.startDocument(false, true);
+              if (!recoveryPhase) startup.enter('retrying PDF download', 50000);
+            } finally {
+              active = false;
+              if (current()) rejectPdfStall = undefined;
+            }
+          }
+        }
+        if (!current()) return;
         loadedSource = source; loadingSource = '';
         progress.documentDone();
         publisher = new PositionPublisher(position => service.publish(position), positionError);
         ready = true;
         viewer!.follow(room!.position, true, true); updateFollow();
-        startup.complete();
-      } catch (error) { if (token !== generation || revision !== sourceRevision) return; unavailable('Could not open the songbook', `${errorText(error)} Try again, or return home to join another room.`, error, 'document loading'); }
+        if (!recoveryPhase) startup.complete();
+      } catch (error) {
+        if (!current()) return;
+        if (transfers.length) failedPdfSource = source;
+        unavailable('Could not open the songbook', errorText(error), error, 'document loading', transfers.length ? transfers : undefined);
+      }
     } else if (ready && (wasControl !== controlsRoom || service.shouldFollow(next.position, following)) && ((next.position.sequence || 0) > lastSequence || wasControl !== controlsRoom)) {
       // Atomic source/destination switches omit writerId; honor those and legacy
       // positions immediately rather than treating them as ordinary scroll echoes.
@@ -399,16 +463,17 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
       else viewer!.follow(next.position, wasControl !== controlsRoom || controlsRoom || Boolean(previous && Math.abs(previous.page - next.position.page) > 1), true);
     }
     lastSequence = Math.max(lastSequence, next.position.sequence || 0);
+    if (restored && ready) startup.complete();
   }
   function status(value: Connection) {
     if (token !== generation) return;
     const reconnected = connection !== 'Connected' && value === 'Connected'; connection = value;
     updateFollow();
-    $('#connection').textContent = value === 'Reconnecting…' && !hasConnected ? 'Connecting…' : value; $('#connection').classList.toggle('online', value === 'Connected');
+    $('#connection').textContent = recoveryPhase ? 'Reconnecting…' : value === 'Reconnecting…' && !hasConnected ? 'Connecting…' : value; $('#connection').classList.toggle('online', value === 'Connected' && !recoveryPhase);
     hasConnected ||= value === 'Connected';
     if (value === 'Connected' && connectionError) { connectionError = false; message(''); }
     if (!failed) updateConnectionProgress();
-    if (reconnected && ready) {
+    if (reconnected && ready && !recoveryPhase) {
       interruptPinch();
       if ((controlsRoom || following) && room) viewer?.follow(room.position, true, true);
       startup.complete();
@@ -416,15 +481,33 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
   }
   function updateConnectionProgress() {
     const done = receivedRoom && connection === 'Connected';
+    if (recoveryPhase) {
+      progress.connection(recoveryPhase, recoveryPhase === 'authentication refresh' ? 'Refreshing room access…' : 'Retrying room connection…');
+      return;
+    }
     progress.connection(receivedRoom ? 'room connection' : 'room lookup', done ? 'Connected' : connection === 'Offline' ? 'Offline. Waiting for room connection…' : hasConnected && receivedRoom ? 'Reconnecting to room…' : 'Connecting to room…', done);
   }
   let stage = 'initialization';
   try {
     startup.enter('connection initialization', 35000);
-    await service.init(phase => { if (token !== generation) return; stage = phase; startup.enter(phase, phase === 'clock' ? 20000 : 35000); progress.connection(phase, phase === 'authentication' ? 'Connecting securely…' : 'Checking server connection…'); }, attempt.signal);
+    await service.init(phase => {
+      if (token !== generation) return; stage = phase; startup.enter(phase, phase === 'clock' || phase === 'token' ? 20000 : 35000);
+      progress.connection(phase, phase === 'authentication' ? 'Connecting securely…' : phase === 'token' ? 'Checking room access…' : 'Checking server connection…');
+    }, attempt.signal);
     if (token !== generation) return; stage = 'room subscription'; startup.enter(stage, 35000); updateConnectionProgress();
     service.watch(code, next => { void receive(next).catch(error => startup.protect(() => unavailable('Could not update the room', errorText(error), error, 'room update'))); },
-      value => startup.protect(() => status(value)), error => startup.protect(() => unavailable('Could not join the room', errorText(error), error, stage)));
+      value => startup.protect(() => status(value)), error => startup.protect(() => unavailable('Could not join the room', errorText(error), error, stage)), (phase, details) => startup.protect(() => {
+        if (token !== generation) return;
+        if (!recoveryPhase) {
+          recoveryStarted = Date.now();
+          startup.enter(`room permission denied (${details?.afterSnapshot ? 'after room data' : 'before room data'}, ${details?.elapsedMs ?? 0}ms since subscription)`);
+          controlsRoom = false; interruptPinch(); publisher?.stop(); publisher = undefined;
+          closeSheet?.(); closeSheet = undefined; closeControl?.(); closeControl = undefined; refreshRequests = undefined;
+        }
+        stage = phase; recoveryPhase = phase; startup.enter(phase, phase === 'authentication refresh' ? 20000 : 35000);
+        $('#connection').textContent = 'Reconnecting…'; $('#connection').classList.remove('online');
+        updateFollow(); updateConnectionProgress();
+      }));
   }
   catch (error) { unavailable('Could not join the room', errorText(error), error, stage); }
 }

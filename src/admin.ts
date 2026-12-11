@@ -10,8 +10,25 @@ import { uploadGitHubFile, deleteGitHubFiles } from './github-storage';
 import type { Room } from './model';
 import { settingsCredential } from './settings-password.mjs';
 import { validateDiagnosticReport, type DiagnosticReport } from './diagnostic-report';
+import { validateRoomError, type RoomErrorReport } from './error-report';
 
 export class SettingsService {
+  async errorReports(): Promise<RoomErrorReport[]> {
+    if (localServerConfigured) return Object.values(await this.request('errors') as Record<string, Record<string, RoomErrorReport>>).flatMap(slots => Object.values(slots));
+    const { db } = this.cloud();
+    const records: Record<string, Record<string, RoomErrorReport & { receivedAt: number }>> = (await get(ref(db, 'roomErrors'))).val() || {};
+    const result: RoomErrorReport[] = [];
+    for (const [uid, slots] of Object.entries(records)) for (const [slot, report] of Object.entries(slots)) {
+      if (!report) continue;
+      if (report.expiresAt <= Date.now()) await runTransaction(ref(db, `roomErrors/${uid}/${slot}`), current => current && current.expiresAt <= Date.now() ? null : undefined, { applyLocally: false });
+      else { const { receivedAt: _receivedAt, ...value } = report; result.push(validateRoomError(value)); }
+    }
+    return result;
+  }
+  async deleteErrorReports() {
+    if (localServerConfigured) await this.request('errors', 'DELETE');
+    else await remove(ref(this.cloud().db, 'roomErrors'));
+  }
   async diagnosticReports(code: string): Promise<Record<string, Record<string, DiagnosticReport>>> {
     if (!/^\d{6}$/.test(code)) throw new Error('Enter a six-digit room code.');
     if (localServerConfigured) return this.request(`diagnostics/${code}`);

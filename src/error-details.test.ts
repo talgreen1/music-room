@@ -12,6 +12,13 @@ it('preserves useful failure details and context while redacting secrets and URL
   for (const secret of ['user:pass', 'token=private', '#secret', 'two secret words', 'jwt-value', 'json-secret']) expect(report).not.toContain(secret);
   expect(report).toContain('https://example.org/a.pdf?[redacted]');
 });
+it('queues only the redacted displayed report, without requiring the debug flag', () => {
+  localStorage.clear();
+  const element = createErrorDetails(new Error('password=private https://example.org/a?token=hidden'), { room: '496123', stage: 'room subscription' });
+  const saved = localStorage.getItem('music-room-error-queue-v1')!;
+  expect(saved).toContain('496123'); expect(saved).not.toContain('private'); expect(saved).not.toContain('token=hidden');
+  expect(saved).toContain('[redacted]'); expect(element.querySelector('pre')!.textContent).toContain('[redacted]');
+});
 it('shows the same safely rendered report that Copy error copies, with a usable failure fallback', async () => {
   h.copy.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   const element = createErrorDetails('<script>bad()</script>', { stage: 'room subscription' }); document.body.append(element);

@@ -6,6 +6,7 @@ import { isPdfFile, type SharedFile } from './sheets';
 import { roomUploads } from './song-library';
 import { showRoomDeleteDialog } from './room-delete-dialog';
 import { showDiagnosticReports } from './diagnostic-dialog';
+import { showErrorReports } from './error-report-dialog';
 
 export function showSettings(app: HTMLElement, back: () => void) {
   const service = new SettingsService();
@@ -30,6 +31,9 @@ export function showSettings(app: HTMLElement, back: () => void) {
   const debug = document.createElement('button'); debug.className = 'secondary'; debug.textContent = 'Sync debug reports';
   $('#settings-content').prepend(debug);
   debug.onclick = () => { closePreview?.(); closePreview = showDiagnosticReports(service); };
+  const errors = document.createElement('button'); errors.className = 'secondary'; errors.textContent = 'Room error reports';
+  $('#settings-content').prepend(errors);
+  errors.onclick = () => { closePreview?.(); closePreview = showErrorReports(service); };
   async function refresh() {
     const [rooms, songs] = await Promise.all([service.rooms(), service.songs()]); if (!alive) return;
     const list = $('#settings-rooms'); list.replaceChildren();

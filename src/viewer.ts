@@ -1,3 +1,4 @@
+import { hostingFallbackUrl } from './file-fallback';
 // Use the matching compatibility bundles in both realms: page rendering uses
 // newer APIs (e.g. Promise.try) that some phone browsers have not implemented.
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask, type PDFDocumentLoadingTask } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -9,12 +10,15 @@ import { validateSheet, type ImageSheet } from './sheets';
 import { PinchDiagnostics } from './pinch-diagnostics';
 import { ViewerGestureFrames } from './viewer-gesture-frames';
 import { PdfPreviews } from './pdf-previews';
+import type { PdfTransfer } from './pdf-transfer';
 import type { DocumentProgress } from './room-loading';
 import { createErrorDetails, redactErrorText } from './error-details';
 GlobalWorkerOptions.workerSrc = worker;
 export class SongbookViewer {
   private pdf?: PDFDocumentProxy;
   private sheet?: ImageSheet;
+  private download?: AbortController;
+  private imageTimers = new Map<HTMLImageElement, ReturnType<typeof setTimeout>>();
   private loading?: PDFDocumentLoadingTask;
   private destroyed = false;
   private pages: HTMLDivElement[] = [];
@@ -88,7 +92,13 @@ export class SongbookViewer {
     this.resizeObserver.observe(host);
   }
   get count() { return this.sheet?.segments.length || this.pdf?.numPages || 0; }
+  private clearImageTimers() {
+    for (const timer of this.imageTimers.values()) clearTimeout(timer);
+    this.imageTimers.clear();
+  }
   private resetSource() {
+    this.clearImageTimers();
+    this.download?.abort(); this.download = undefined;
     this.previews?.dispose(); this.previews = undefined;
     this.cancelGesture();
     this.sourceRevision++; this.cancelFollow(); this.observer?.disconnect(); this.observer = undefined;
@@ -107,13 +117,24 @@ export class SongbookViewer {
     });
     this.layout(); this.observePages();
   }
-  async load(url: string, progress?: (value: DocumentProgress) => void) {
+  async load(url: string, progress?: (value: DocumentProgress) => void, transfer?: PdfTransfer) {
     this.resetSource();
     const revision = this.sourceRevision;
     this.host.innerHTML = '<div class="viewer-message">Opening your songbook…</div>';
-    const loading = getDocument({ url }); this.loading = loading;
-    loading.onProgress = (value: { loaded: number; total?: number }) => { if (!this.destroyed && revision === this.sourceRevision) progress?.({ stage: 'download', loaded: value.loaded, total: value.total }); };
+    let data: Uint8Array<ArrayBuffer> | undefined;
+    if (transfer) {
+      this.download = new AbortController();
+      data = await transfer.download(url, this.download.signal, (loaded, total) => {
+        if (!this.destroyed && revision === this.sourceRevision) progress?.({ stage: 'download', loaded, total });
+      });
+      if (this.destroyed || revision !== this.sourceRevision) return;
+      transfer.preparing = true;
+      progress?.({ stage: 'prepare', loaded: 0 });
+    }
+    const loading = getDocument(data ? { data } : { url }); this.loading = loading;
+    if (!transfer) loading.onProgress = (value: { loaded: number; total?: number }) => { if (!this.destroyed && revision === this.sourceRevision) progress?.({ stage: 'download', loaded: value.loaded, total: value.total }); };
     const pdf = await loading.promise;
+    loading.onProgress = () => {};
     if (this.destroyed || revision !== this.sourceRevision) return;
     this.pdf = pdf;
     progress?.({ stage: 'prepare', loaded: 0, total: pdf.numPages });
@@ -182,15 +203,34 @@ export class SongbookViewer {
       const element = this.pages[index];
       if (element.querySelector('img')) return;
       const image = document.createElement('img'); image.alt = ''; image.draggable = false; image.decoding = 'async';
-      image.src = this.sheet.segments[index].url;
-      image.onerror = () => {
+      const source = this.sheet.segments[index].url;
+      const fallback = hostingFallbackUrl(source);
+      let triedFallback = false;
+      const clearTimer = () => {
+        clearTimeout(this.imageTimers.get(image));
+        this.imageTimers.delete(image);
+      };
+      image.onload = clearTimer;
+      const failed = () => {
+        clearTimer();
+        if (!image.isConnected || this.destroyed || this.pages[index] !== element || !this.visible.has(index)) return;
+        if (fallback && !triedFallback) {
+          triedFallback = true;
+          image.src = fallback;
+          this.imageTimers.set(image, setTimeout(failed, 12000));
+          return;
+        }
         image.remove(); if (this.destroyed || !this.visible.has(index)) return;
         const notice = document.createElement('div'); notice.className = 'page-render-error';
         notice.append(createErrorDetails(new Error('Image tile could not be downloaded or decoded.'), { stage: 'image download', page: index + 1 }));
         const retry = document.createElement('button'); retry.className = 'secondary'; retry.textContent = 'Retry page'; retry.onclick = () => { notice.remove(); void this.render(index); };
         notice.append(retry); element.append(notice);
       };
-      element.append(image); return;
+      image.onerror = failed;
+      element.append(image);
+      if (fallback) this.imageTimers.set(image, setTimeout(failed, 12000));
+      image.src = source;
+      return;
     }
     // Link regions use percentage coordinates, so they survive canvas refreshes
     // and remain aligned while pinch zoom temporarily scales an existing canvas.
@@ -377,5 +417,5 @@ export class SongbookViewer {
     }
     return matches;
   }
-  destroy() { this.destroyed = true; this.previews?.dispose(); this.previews = undefined; this.cancelGesture(); this.events.abort(); this.gestures.destroy(); clearTimeout(this.renderTimer); cancelAnimationFrame(this.frame); this.observer?.disconnect(); this.resizeObserver.disconnect(); this.tasks.forEach(task => task.cancel()); void this.loading?.destroy(); }
+  destroy() { this.destroyed = true; this.clearImageTimers(); this.download?.abort(); this.previews?.dispose(); this.previews = undefined; this.cancelGesture(); this.events.abort(); this.gestures.destroy(); clearTimeout(this.renderTimer); cancelAnimationFrame(this.frame); this.observer?.disconnect(); this.resizeObserver.disconnect(); this.tasks.forEach(task => task.cancel()); void this.loading?.destroy(); }
 }
