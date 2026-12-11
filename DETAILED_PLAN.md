@@ -551,3 +551,5 @@ Release acceptance (2026-10-30): the user accepted the deployed version and requ
 - [x] Implement optional Firebase Hosting reconciliation and room download fallback for GitHub PDFs and screenshot tiles.
 - [x] Configure the dedicated Spark site and workflow identity, verify backfill and live room uploads, and enable the production fallback.
 - [ ] Verify a forced primary-host failure on a physical iPhone and confirm which route serves the file.
+
+- [x] Record bounded file-host information for successful room PDF and image loads, with automated coverage and physical-device acceptance in TESTING.md.

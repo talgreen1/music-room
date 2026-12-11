@@ -287,3 +287,5 @@ RoomService stamps scrolling/pinch/zoom writes and identifies incoming own ackno
 Room PDF loads stream the file into browser memory before handing the received bytes to PDF.js. The room subscription stays active during document retries. Attempt diagnostics travel through the existing room-error reporting channel.
 
 An optional GitHub Actions publisher reconciles Firebase Hosting copies from the catalog, original songbook and unexpired rooms. It reuses immutable compressed hashes from the live release, publishes to a dedicated site, and serializes releases across jobs. Primary URLs in room state are the source of truth. Clients derive an alternate download URL from the same immutable path.
+
+Room viewer success callbacks record the file type and serving hostname through the existing bounded room-report queue. Repeated loads of the same URL are deduplicated, with at most ten informational reports per room visit. Full paths and query strings are excluded.

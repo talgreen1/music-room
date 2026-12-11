@@ -129,3 +129,24 @@ it('pauses preview work while dragging and resumes after release', () => {
   expect(cache.setPaused).toHaveBeenLastCalledWith(true);
   h.callbacks.end(); expect(cache.setPaused).toHaveBeenLastCalledWith(false);
 });
+it('reports the Firebase hostname only after a fallback image tile loads', async () => {
+  vi.stubEnv('VITE_GITHUB_STORAGE_URL', 'https://example.workers.dev');
+  vi.stubEnv('VITE_FILE_FALLBACK_SITE', 'music-files-fallback');
+  const t = fixture();
+  document.body.append(t.page);
+  t.old.remove();
+  const path = '/files/user/' + 'a'.repeat(32) + '/123-0.jpg';
+  t.state.pdf = undefined;
+  t.state.sheet = { segments: [{ url: 'https://example.workers.dev' + path }] };
+  const onImageLoad = vi.fn();
+  viewer.onImageLoad = onImageLoad;
+  await t.state.render(0);
+  const image = t.page.querySelector('img')!;
+  image.dispatchEvent(new Event('error'));
+  expect(image.getAttribute('src')).toBe('https://music-files-fallback.web.app' + path);
+  expect(onImageLoad).not.toHaveBeenCalled();
+  image.dispatchEvent(new Event('load'));
+  expect(onImageLoad).toHaveBeenCalledExactlyOnceWith('https://music-files-fallback.web.app' + path);
+  t.page.remove();
+  vi.unstubAllEnvs();
+});

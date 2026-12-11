@@ -45,6 +45,7 @@ export class SongbookViewer {
   onPosition?: (position: Position, remote?: boolean) => void;
   onPage?: (page: number) => void;
   onLinkError?: (error: unknown) => void;
+  onImageLoad?: (url: string) => void;
   onInteractionStart?: () => void;
   onInteractionEnd?: () => void;
   onPinchStart?: () => void;
@@ -210,7 +211,12 @@ export class SongbookViewer {
         clearTimeout(this.imageTimers.get(image));
         this.imageTimers.delete(image);
       };
-      image.onload = clearTimer;
+      image.onload = () => {
+        clearTimer();
+        if (!this.destroyed && this.pages[index] === element && this.visible.has(index)) {
+          this.onImageLoad?.(triedFallback ? fallback! : source);
+        }
+      };
       const failed = () => {
         clearTimer();
         if (!image.isConnected || this.destroyed || this.pages[index] !== element || !this.visible.has(index)) return;
