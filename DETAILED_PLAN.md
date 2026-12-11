@@ -549,4 +549,5 @@ Release acceptance (2026-10-30): the user accepted the deployed version and requ
 - [x] Keep the subscription active across PDF retries, retry transient transfers once, capture both attempt outcomes and ignore completed-load progress. Physical iPhone acceptance is tracked in TESTING.md.
 
 - [x] Implement optional Firebase Hosting reconciliation and room download fallback for GitHub PDFs and screenshot tiles.
-- [ ] Configure the dedicated Spark site and workflow identity, verify backfill and live room uploads, and run physical iPhone acceptance before enabling the production fallback.
+- [x] Configure the dedicated Spark site and workflow identity, verify backfill and live room uploads, and enable the production fallback.
+- [ ] Verify a forced primary-host failure on a physical iPhone and confirm which route serves the file.
