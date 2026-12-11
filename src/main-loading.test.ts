@@ -4,7 +4,7 @@ import type { Room } from './model';
 const h = vi.hoisted(() => ({
   receive: undefined as any, status: undefined as any, error: undefined as any, recovery: undefined as any, load: vi.fn(), init: vi.fn(), create: vi.fn(), copy: vi.fn(), cancelLoad: vi.fn()
 }));
-vi.mock('./rooms', () => ({ cloudConfigured: true, localServerConfigured: false, songbook: { pdfTitle: 'Book', pdfVersion: '1' }, RoomService: class {
+vi.mock('./rooms', () => ({ cloudConfigured: true, localServerConfigured: false, songbook: { pdfTitle: 'Book', pdfVersion: '1' }, RoomService: class { retryAsFollower() {}
   init = h.init; create = h.create; leave() {} roomCode() { return '123456'; }
   watch(_code: string, receive: unknown, status: any, error: unknown, recovery: unknown) { h.receive = receive; h.status = status; h.error = error; h.recovery = recovery; status('Connected'); }
   isMaster() { return false; } canControl() { return false; } participantId() { return 'follower'; } shouldFollow() { return true; }

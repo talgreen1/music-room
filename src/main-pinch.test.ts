@@ -8,7 +8,7 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock('./rooms', () => ({
   cloudConfigured: true, localServerConfigured: false, songbook: { pdfTitle: 'Book', pdfVersion: '1' },
-  RoomService: class {
+  RoomService: class { retryAsFollower() {}
     async init() {} leave() {}
     watch(_code: string, receive: (room: Room | null) => void, status: (status: string) => void) { h.receive = receive; h.status = status; status('Connected'); }
     isMaster() { return h.editable; } canControl() { return h.editable; } participantId() { return 'owner'; } shouldFollow() { return true; }

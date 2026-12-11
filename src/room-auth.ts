@@ -5,7 +5,10 @@ import { operationError, withDeadline } from './operation-timeout';
 export type RoomInitPhase = 'authentication' | 'token' | 'clock';
 function checkIdentity(auth: Auth, user: User | null, expected: string): asserts user is User {
   if (!user || (expected && user.uid !== expected) || auth.currentUser?.uid !== user.uid) {
-    throw operationError('room/identity-changed', 'Your room session changed or is no longer signed in. Reload the app to reconnect.');
+    const detail = !user ? 'Firebase reports no signed-in musician.' :
+      auth.currentUser?.uid !== user.uid ? 'The Firebase session changed during authentication.' :
+      'Firebase restored a different musician identity.';
+    throw operationError('room/identity-changed', `${detail} Retry to reconnect.`);
   }
 }
 /** Validate the current musician on every join; never replace an existing room identity. */

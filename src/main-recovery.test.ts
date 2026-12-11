@@ -7,7 +7,7 @@ const harness = vi.hoisted(() => ({
 }));
 vi.mock('./rooms', () => ({
   cloudConfigured: true, localServerConfigured: false, songbook: { pdfTitle: 'Book', pdfVersion: '1' },
-  RoomService: class {
+  RoomService: class { retryAsFollower() {}
     async init() {}
     leave() {}
     watch(_code: string, receive: (room: Room | null) => void, status: (status: string) => void) { harness.receive = receive; status('Connected'); }

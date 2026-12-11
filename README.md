@@ -605,3 +605,5 @@ To enable this on Spark, create a dedicated Firebase Hosting site with an ID end
 - `MIRROR_SERVICE_ACCOUNT` is the publisher service account email.
 
 Run the workflow manually for the initial copy once it is on the default branch. Compare selected public copy responses with their Worker originals byte for byte, including a PDF and a JPEG, before setting `VITE_FILE_FALLBACK_SITE` to the site ID in the frontend deployment environment. Keep the workflow as the sole publisher of that dedicated site. The publisher caps a release at 2 GiB, but both sites still share Firebase Hosting project quotas. Copies have the same link accessibility as primary downloads. An unreferenced copy is removed from the live version on a later successful run, and already cached responses may last up to one hour.
+
+When Firebase loses a follower session, **Try again** may establish a new anonymous identity. Control permission must be requested again. A room creator retains the original identity requirement so retry cannot silently replace the Master. Error details distinguish a missing Firebase session from a changed identity.

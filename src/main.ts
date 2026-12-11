@@ -360,7 +360,7 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
           failedPdfSource = undefined;
           void receive(room, true).catch(error => startup.fail(error));
         };
-      } else retry.onclick = () => void openRoom(code);
+      } else retry.onclick = () => { service.retryAsFollower(code, error); void openRoom(code); };
       $('#back-home').onclick = () => { history.pushState({}, '', '/'); home(); };
       if (!recoveryPhase) startup.pause();
     } catch { startup.fail(error); }

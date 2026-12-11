@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Room } from './model';
 const h = vi.hoisted(() => ({ failViewer: true, failCleanup: false, init: vi.fn(), leave: vi.fn(), load: vi.fn(), receive: undefined as any, status: undefined as any, error: undefined as any }));
-vi.mock('./rooms', () => ({ cloudConfigured: true, localServerConfigured: false, songbook: { pdfTitle: 'Book', pdfVersion: '1' }, RoomService: class {
+vi.mock('./rooms', () => ({ cloudConfigured: true, localServerConfigured: false, songbook: { pdfTitle: 'Book', pdfVersion: '1' }, RoomService: class { retryAsFollower() {}
   init = h.init; leave = h.leave; roomCode() { return '761483'; }
   watch(_code: string, receive: unknown, status: any, error: unknown) { h.receive = receive; h.status = status; h.error = error; status('Connected'); }
   isMaster() { return false; } canControl() { return false; } participantId() { return 'follower'; } shouldFollow() { return true; }

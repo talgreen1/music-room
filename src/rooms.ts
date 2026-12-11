@@ -222,6 +222,13 @@ export class RoomService {
       this.connected = true; accept(this.localRead(code)); onConnection('Connected');
     }
   }
+  /** A follower may reconnect with the current Firebase identity after session loss.
+   * A creator's identity stays pinned so retry cannot silently replace ownership. */
+  retryAsFollower(code: string, error: unknown) {
+    const value = error as { code?: string; cause?: { code?: string } } | null;
+    const lostIdentity = value?.code === 'room/identity-changed' || value?.cause?.code === 'room/identity-changed';
+    if (lostIdentity && sessionStorage.getItem(`music-master:${code}`) !== '1') this.uid = '';
+  }
   isMaster(room: Room) { return this.master && room.masterId === this.uid; }
   canControl() { return this.activeRoom && (this.master || this.controlling); }
   participantId() { return this.memberId || this.uid; }
