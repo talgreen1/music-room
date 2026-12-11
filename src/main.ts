@@ -21,6 +21,7 @@ import type { SearchResult } from './search';
 import { isPdfFile } from './sheets';
 import { showSheetDialog } from './sheet-dialog';
 import { RoomLoading } from './room-loading';
+import { hostingFallbackUrl } from './file-fallback';
 import { PdfTransfer } from './pdf-transfer';
 import { captureErrorDetails, createErrorDetails, redactErrorText } from './error-details';
 import { operationError } from './operation-timeout';
@@ -408,27 +409,31 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
         if (next.sheet && !isPdfFile(next.sheet)) await viewer!.loadSheet(next.sheet);
         else {
           const url = next.sheet ? next.sheet.pdfUrl : next.pdfUrl;
-          for (let number = 1; number <= 2; number++) {
+          const fallback = hostingFallbackUrl(url);
+          const routes = fallback ? [url, fallback, url] : [url, url];
+          for (const [index, route] of routes.entries()) {
+            const number = index + 1;
             const transfer = new PdfTransfer(number, manualRetry || number > 1);
             let active = true;
             const stalled = new Promise<never>((_, reject) => { rejectPdfStall = reject; });
             try {
-              const load = viewer!.load(url, value => {
+              const load = viewer!.load(route, value => {
                 if (!active || !current()) return;
                 progress.progress(value);
                 if (!recoveryPhase) startup.enter(value.stage === 'download' ? 'PDF download' : 'PDF page preparation', 50000);
               }, transfer);
               await Promise.race([load, stalled]);
-              if (number === 2 && current()) {
-                transfers.push(transfer.describe());
+              if (number > 1 && current()) {
+                transfers.push(transfer.describe() + (route === fallback ? ' (Firebase Hosting)' : ''));
                 captureErrorDetails(new Error('Automatic PDF retry succeeded.'), { ...startup.context('PDF download recovery'), transfers });
               }
               break;
             } catch (error) {
               if (!current()) return;
-              transfers.push(transfer.describe() + ' - ' + errorText(error));
+              transfers.push(transfer.describe() + (route === fallback ? ' (Firebase Hosting)' : '') + ' - ' + errorText(error));
               const status = transfer.status ?? (error as { status?: number })?.status;
-              if (number === 2 || transfer.preparing || (status && status >= 400 && status < 500 && status !== 408 && status !== 429)) throw error;
+              const permanentResponse = status && status >= 400 && status < 500 && status !== 408 && status !== 429;
+              if (number === routes.length || transfer.preparing || (route !== fallback && permanentResponse)) throw error;
               viewer!.cancelLoad();
               progress.startDocument(false, true);
               if (!recoveryPhase) startup.enter('retrying PDF download', 50000);

@@ -324,3 +324,11 @@ Local verification (2026-11-27, `fix/room-auth-recovery`): type checking, all 23
 ## Control dialog approval-first layout
 
 `control-dialog.test.ts` checks the rendered approval-before-password order, primary/secondary action emphasis, approval-button focus with no password autofocus and requesting approval without entering a password. It uses a minimal mocked DOM and does not establish phone keyboard/layout visibility. Verify the green approval button is reachable with the Android/iPhone keyboard open, the compact password/unlock row fits without clipping, and focusing the password field does not trigger browser-page zoom (input font stays 16px); this physical-device check has not yet been run.
+
+## Firebase Hosting fallback acceptance
+
+- [x] Publisher API simulation covers initial source selection, active room retention, new compressed content, removal of unreferenced paths and concurrent catalog updates. Room loading tests cover the retry route and a copy awaiting publication.
+- [ ] On the dedicated Spark site, verify an initial backfill and two uploads made during an active room. Compare hosted PDF and JPEG bytes against their primary URLs. Block the Worker route for the test client and confirm the room PDF, image tiles and shared positions work through fallback.
+- [ ] Tombstone a file still pinned in an active room. Verify it survives reconciliation, then expires from the live copy after the room ends. Confirm Firebase Hosting usage, Actions usage and physical iPhone Safari behavior.
+
+Initial live backfill on the dedicated fallback site (2026-12-11) published seven files with billing disabled. All seven public responses matched their primary bytes. This used the maintainer's local Firebase session. Scheduled workflow authentication and physical iPhone acceptance remain pending.

@@ -15,7 +15,7 @@ vi.mock('./viewer', () => ({ SongbookViewer: class {
   position() { return { page: 1, offset: 0, zoom: 1 }; }
 } }));
 const flush = async () => { for (let n = 0; n < 40; n++) await Promise.resolve(); };
-afterEach(() => { document.body.replaceChildren(); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { document.body.replaceChildren(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 it('shows connection/download progress, copyable failures and retry, and rejects obsolete callbacks on navigation', async () => {
   vi.useFakeTimers(); h.init.mockResolvedValue(undefined); h.copy.mockResolvedValue(true);
   document.body.innerHTML = '<div id="app"></div>'; history.replaceState({}, '', '/?room=123456');
@@ -71,6 +71,19 @@ it('shows connection/download progress, copyable failures and retry, and rejects
   expect((document.querySelector('.pdf-frame') as HTMLElement).hidden).toBe(false);
   h.status('Connected'); expect((document.querySelector('#notice') as HTMLElement).hidden).toBe(true);
   oldProgress({ stage: 'download', loaded: 0, total: 2e6 }); expect((document.querySelector('.room-loading') as HTMLElement).hidden).toBe(true);
+  vi.stubEnv('VITE_GITHUB_STORAGE_URL', 'https://example.workers.dev');
+  vi.stubEnv('VITE_FILE_FALLBACK_SITE', 'music-files-fallback');
+  const path = '/files/user/' + 'a'.repeat(32) + '/123-document.pdf';
+  const primary = 'https://example.workers.dev' + path;
+  const mirror = 'https://music-files-fallback.web.app' + path;
+  history.replaceState({}, '', '/?room=123457'); window.dispatchEvent(new PopStateEvent('popstate')); await flush();
+  h.load.mockImplementationOnce(() => new Promise(() => {}))
+    .mockRejectedValueOnce(Object.assign(new Error('Copy pending'), { status: 404 }));
+  const beforeFallback = h.load.mock.calls.length;
+  h.receive({ ...room, pdfUrl: primary }); await flush();
+  await vi.advanceTimersByTimeAsync(45000);
+  expect(h.load.mock.calls.slice(beforeFallback).map(([url]) => url)).toEqual([primary, mirror, primary]);
+  expect((document.querySelector('.room-loading') as HTMLElement).hidden).toBe(true);
   const oldError = h.error; history.replaceState({}, '', '/'); window.dispatchEvent(new PopStateEvent('popstate')); await flush();
   oldError(Object.assign(new Error('late'), { code: 'permission-denied' })); await vi.advanceTimersByTimeAsync(60000); expect(document.querySelector('.room-recovery')).toBeNull();
   h.create.mockRejectedValueOnce(Object.assign(new Error('Creation failed'), { code: 'permission-denied' }));

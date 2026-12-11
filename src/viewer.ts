@@ -1,3 +1,4 @@
+import { hostingFallbackUrl } from './file-fallback';
 // Use the matching compatibility bundles in both realms: page rendering uses
 // newer APIs (e.g. Promise.try) that some phone browsers have not implemented.
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask, type PDFDocumentLoadingTask } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -17,6 +18,7 @@ export class SongbookViewer {
   private pdf?: PDFDocumentProxy;
   private sheet?: ImageSheet;
   private download?: AbortController;
+  private imageTimers = new Map<HTMLImageElement, ReturnType<typeof setTimeout>>();
   private loading?: PDFDocumentLoadingTask;
   private destroyed = false;
   private pages: HTMLDivElement[] = [];
@@ -90,7 +92,12 @@ export class SongbookViewer {
     this.resizeObserver.observe(host);
   }
   get count() { return this.sheet?.segments.length || this.pdf?.numPages || 0; }
+  private clearImageTimers() {
+    for (const timer of this.imageTimers.values()) clearTimeout(timer);
+    this.imageTimers.clear();
+  }
   private resetSource() {
+    this.clearImageTimers();
     this.download?.abort(); this.download = undefined;
     this.previews?.dispose(); this.previews = undefined;
     this.cancelGesture();
@@ -196,15 +203,34 @@ export class SongbookViewer {
       const element = this.pages[index];
       if (element.querySelector('img')) return;
       const image = document.createElement('img'); image.alt = ''; image.draggable = false; image.decoding = 'async';
-      image.src = this.sheet.segments[index].url;
-      image.onerror = () => {
+      const source = this.sheet.segments[index].url;
+      const fallback = hostingFallbackUrl(source);
+      let triedFallback = false;
+      const clearTimer = () => {
+        clearTimeout(this.imageTimers.get(image));
+        this.imageTimers.delete(image);
+      };
+      image.onload = clearTimer;
+      const failed = () => {
+        clearTimer();
+        if (!image.isConnected || this.destroyed || this.pages[index] !== element || !this.visible.has(index)) return;
+        if (fallback && !triedFallback) {
+          triedFallback = true;
+          image.src = fallback;
+          this.imageTimers.set(image, setTimeout(failed, 12000));
+          return;
+        }
         image.remove(); if (this.destroyed || !this.visible.has(index)) return;
         const notice = document.createElement('div'); notice.className = 'page-render-error';
         notice.append(createErrorDetails(new Error('Image tile could not be downloaded or decoded.'), { stage: 'image download', page: index + 1 }));
         const retry = document.createElement('button'); retry.className = 'secondary'; retry.textContent = 'Retry page'; retry.onclick = () => { notice.remove(); void this.render(index); };
         notice.append(retry); element.append(notice);
       };
-      element.append(image); return;
+      image.onerror = failed;
+      element.append(image);
+      if (fallback) this.imageTimers.set(image, setTimeout(failed, 12000));
+      image.src = source;
+      return;
     }
     // Link regions use percentage coordinates, so they survive canvas refreshes
     // and remain aligned while pinch zoom temporarily scales an existing canvas.
@@ -391,5 +417,5 @@ export class SongbookViewer {
     }
     return matches;
   }
-  destroy() { this.destroyed = true; this.download?.abort(); this.previews?.dispose(); this.previews = undefined; this.cancelGesture(); this.events.abort(); this.gestures.destroy(); clearTimeout(this.renderTimer); cancelAnimationFrame(this.frame); this.observer?.disconnect(); this.resizeObserver.disconnect(); this.tasks.forEach(task => task.cancel()); void this.loading?.destroy(); }
+  destroy() { this.destroyed = true; this.clearImageTimers(); this.download?.abort(); this.previews?.dispose(); this.previews = undefined; this.cancelGesture(); this.events.abort(); this.gestures.destroy(); clearTimeout(this.renderTimer); cancelAnimationFrame(this.frame); this.observer?.disconnect(); this.resizeObserver.disconnect(); this.tasks.forEach(task => task.cancel()); void this.loading?.destroy(); }
 }

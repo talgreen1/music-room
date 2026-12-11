@@ -547,3 +547,6 @@ Release acceptance (2026-10-30): the user accepted the deployed version and requ
 - [x] Deploy updated Database rules and pass the updated cloud control check before publishing Hosting (2026-10-14).
 
 - [x] Keep the subscription active across PDF retries, retry transient transfers once, capture both attempt outcomes and ignore completed-load progress. Physical iPhone acceptance is tracked in TESTING.md.
+
+- [x] Implement optional Firebase Hosting reconciliation and room download fallback for GitHub PDFs and screenshot tiles.
+- [ ] Configure the dedicated Spark site and workflow identity, verify backfill and live room uploads, and run physical iPhone acceptance before enabling the production fallback.
