@@ -91,3 +91,16 @@ describe('Master ownership recovery', () => {
     expect(service.canControl()).toBe(true); expect(service.isMaster(active)).toBe(false);
   });
 });
+
+it('allows only followers to replace a lost identity when retrying', () => {
+  const lost = Object.assign(new Error('failed'), { code: 'room/auth-recovery-failed', cause: { code: 'room/identity-changed' } });
+  service.retryAsFollower(code, lost);
+  expect(service.participantId()).toBe('');
+  Object.assign(service, { uid: 'owner' });
+  sessionStorage.setItem(`music-master:${code}`, '1');
+  service.retryAsFollower(code, lost);
+  expect(service.participantId()).toBe('owner');
+  sessionStorage.removeItem(`music-master:${code}`);
+  service.retryAsFollower(code, { code: 'PERMISSION_DENIED' });
+  expect(service.participantId()).toBe('owner');
+});
