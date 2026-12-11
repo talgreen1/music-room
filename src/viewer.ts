@@ -9,12 +9,14 @@ import { validateSheet, type ImageSheet } from './sheets';
 import { PinchDiagnostics } from './pinch-diagnostics';
 import { ViewerGestureFrames } from './viewer-gesture-frames';
 import { PdfPreviews } from './pdf-previews';
+import type { PdfTransfer } from './pdf-transfer';
 import type { DocumentProgress } from './room-loading';
 import { createErrorDetails, redactErrorText } from './error-details';
 GlobalWorkerOptions.workerSrc = worker;
 export class SongbookViewer {
   private pdf?: PDFDocumentProxy;
   private sheet?: ImageSheet;
+  private download?: AbortController;
   private loading?: PDFDocumentLoadingTask;
   private destroyed = false;
   private pages: HTMLDivElement[] = [];
@@ -89,6 +91,7 @@ export class SongbookViewer {
   }
   get count() { return this.sheet?.segments.length || this.pdf?.numPages || 0; }
   private resetSource() {
+    this.download?.abort(); this.download = undefined;
     this.previews?.dispose(); this.previews = undefined;
     this.cancelGesture();
     this.sourceRevision++; this.cancelFollow(); this.observer?.disconnect(); this.observer = undefined;
@@ -107,13 +110,24 @@ export class SongbookViewer {
     });
     this.layout(); this.observePages();
   }
-  async load(url: string, progress?: (value: DocumentProgress) => void) {
+  async load(url: string, progress?: (value: DocumentProgress) => void, transfer?: PdfTransfer) {
     this.resetSource();
     const revision = this.sourceRevision;
     this.host.innerHTML = '<div class="viewer-message">Opening your songbook…</div>';
-    const loading = getDocument({ url }); this.loading = loading;
-    loading.onProgress = (value: { loaded: number; total?: number }) => { if (!this.destroyed && revision === this.sourceRevision) progress?.({ stage: 'download', loaded: value.loaded, total: value.total }); };
+    let data: Uint8Array<ArrayBuffer> | undefined;
+    if (transfer) {
+      this.download = new AbortController();
+      data = await transfer.download(url, this.download.signal, (loaded, total) => {
+        if (!this.destroyed && revision === this.sourceRevision) progress?.({ stage: 'download', loaded, total });
+      });
+      if (this.destroyed || revision !== this.sourceRevision) return;
+      transfer.preparing = true;
+      progress?.({ stage: 'prepare', loaded: 0 });
+    }
+    const loading = getDocument(data ? { data } : { url }); this.loading = loading;
+    if (!transfer) loading.onProgress = (value: { loaded: number; total?: number }) => { if (!this.destroyed && revision === this.sourceRevision) progress?.({ stage: 'download', loaded: value.loaded, total: value.total }); };
     const pdf = await loading.promise;
+    loading.onProgress = () => {};
     if (this.destroyed || revision !== this.sourceRevision) return;
     this.pdf = pdf;
     progress?.({ stage: 'prepare', loaded: 0, total: pdf.numPages });
@@ -377,5 +391,5 @@ export class SongbookViewer {
     }
     return matches;
   }
-  destroy() { this.destroyed = true; this.previews?.dispose(); this.previews = undefined; this.cancelGesture(); this.events.abort(); this.gestures.destroy(); clearTimeout(this.renderTimer); cancelAnimationFrame(this.frame); this.observer?.disconnect(); this.resizeObserver.disconnect(); this.tasks.forEach(task => task.cancel()); void this.loading?.destroy(); }
+  destroy() { this.destroyed = true; this.download?.abort(); this.previews?.dispose(); this.previews = undefined; this.cancelGesture(); this.events.abort(); this.gestures.destroy(); clearTimeout(this.renderTimer); cancelAnimationFrame(this.frame); this.observer?.disconnect(); this.resizeObserver.disconnect(); this.tasks.forEach(task => task.cancel()); void this.loading?.destroy(); }
 }

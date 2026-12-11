@@ -1,7 +1,7 @@
 import { copyText } from './clipboard';
 import { roomErrorQueue } from './error-reporting';
 export interface StartupTraceEntry { stage: string; at: number; elapsedMs: number }
-export interface ErrorContext { stage: string; room?: string; backend?: string; page?: number; startup?: readonly StartupTraceEntry[] }
+export interface ErrorContext { transfers?: readonly string[]; stage: string; room?: string; backend?: string; page?: number; startup?: readonly StartupTraceEntry[] }
 export function redactErrorText(value: string) {
   return value.replace(/https?:\/\/[^\s<>"']+/gi, raw => {
     try { const url = new URL(raw); return `${url.origin}${url.pathname}${url.search || url.hash ? '?[redacted]' : ''}`; } catch { return '[URL redacted]'; }
@@ -18,6 +18,7 @@ export function formatErrorDetails(error: unknown, context: ErrorContext) {
     lines.push('Startup trace:');
     for (const entry of context.startup.slice(-40)) lines.push(`+${entry.elapsedMs}ms ${entry.stage}`);
   }
+  if (context.transfers?.length) lines.push('PDF transfer attempts:', ...context.transfers);
   const seen = new Set<unknown>(); let current = error;
   for (let depth = 0; current != null && depth < 3 && !seen.has(current); depth++) {
     seen.add(current); const value = current as { name?: unknown; message?: unknown; code?: unknown; status?: unknown; stack?: unknown; cause?: unknown };

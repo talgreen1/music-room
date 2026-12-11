@@ -21,7 +21,8 @@ import type { SearchResult } from './search';
 import { isPdfFile } from './sheets';
 import { showSheetDialog } from './sheet-dialog';
 import { RoomLoading } from './room-loading';
-import { createErrorDetails, redactErrorText } from './error-details';
+import { PdfTransfer } from './pdf-transfer';
+import { captureErrorDetails, createErrorDetails, redactErrorText } from './error-details';
 import { operationError } from './operation-timeout';
 import { beginStartup, startupStage, type StartupGuard } from './startup';
 
@@ -173,9 +174,12 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
   const pdfFrame = document.createElement('div'); pdfFrame.className = 'pdf-frame';
   $('#pdf').before(pdfFrame); pdfFrame.append($('#pdf'));
   $('#connection').textContent = 'Connecting…';
+  let rejectPdfStall: ((error: Error) => void) | undefined;
+  let failedPdfSource: string | undefined;
   const progress = new RoomLoading((error, stage) => {
     startup.protect(() => {
       if (token !== generation) return;
+      if (stage === 'document loading' && rejectPdfStall) { rejectPdfStall(error); return; }
       if (ready && room && !recoveryPhase) { progress.stop(); connectionError = true; reportError(error, stage); startup.pause(); }
       else unavailable(stage === 'document loading' ? 'Could not open the songbook' : 'Could not join the room', error.message, error, stage);
     });
@@ -324,12 +328,14 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
   const recovery = document.createElement('section');
   recovery.className = 'room-recovery'; recovery.hidden = true;
   pdfFrame.before(recovery);
-  function unavailable(title: string, explanation: string, error: unknown = operationError('room/unavailable', explanation), stage = 'room lookup') {
+  function unavailable(title: string, explanation: string, error: unknown = operationError('room/unavailable', explanation), stage = 'room lookup', transfers?: string[]) {
     if (token !== generation) return;
     try {
-      if (recoveryPhase) startup.enter(`room subscription recovery failed (${Math.max(0, Date.now() - recoveryStarted)}ms recovery)`);
-      failed = true; recoveryPhase = undefined; progress.stop();
-      ready = false; controlsRoom = false; viewer?.cancelFollow();
+      if (recoveryPhase && !transfers) startup.enter(`room subscription recovery failed (${Math.max(0, Date.now() - recoveryStarted)}ms recovery)`);
+      if (!transfers) failedPdfSource = undefined;
+      rejectPdfStall = undefined;
+      failed = true; if (!transfers) recoveryPhase = undefined; progress.stop();
+      ready = false; if (!transfers) controlsRoom = false; viewer?.cancelFollow();
       interruptPinch();
       viewer?.cancelLoad?.();
       sourceRevision++; loadingSource = ''; loadedSource = '';
@@ -337,21 +343,28 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
       scrollbarToggle?.update(false, false);
       orientation.hidden = true;
       dismissMenu();
-      $('#role').textContent = 'Room unavailable';
-      sync.reset(true);
+      if (!transfers) { $('#role').textContent = 'Room unavailable'; sync.reset(true); }
       pdfFrame.hidden = true;
       $('.toolbar').hidden = true;
       $<HTMLButtonElement>('#share').disabled = true;
       message('');
       recovery.innerHTML = `<h1>${safe(title)}</h1><p>${safe(redactErrorText(explanation))}</p><div class="recovery-actions"><button class="primary" id="retry-room">Try again</button><button class="secondary" id="back-home">Back to home</button></div>`;
-      recovery.querySelector('.recovery-actions')!.before(createErrorDetails(error, startup.context(stage)));
+      recovery.querySelector('.recovery-actions')!.before(createErrorDetails(error, { ...startup.context(stage), transfers }));
       recovery.hidden = false;
-      $('#retry-room').onclick = () => void openRoom(code);
+      const retry = $('#retry-room');
+      if (transfers) {
+        retry.textContent = 'Retry PDF';
+        retry.onclick = () => {
+          if (!room || recoveryPhase || token !== generation) return;
+          failedPdfSource = undefined;
+          void receive(room, true).catch(error => startup.fail(error));
+        };
+      } else retry.onclick = () => void openRoom(code);
       $('#back-home').onclick = () => { history.pushState({}, '', '/'); home(); };
-      startup.pause();
+      if (!recoveryPhase) startup.pause();
     } catch { startup.fail(error); }
   }
-  async function receive(next: Room | null) {
+  async function receive(next: Room | null, manualRetry = false) {
     if (token !== generation) return;
     if (!next) {
       receivedRoom = false;
@@ -367,7 +380,7 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
     if (restored) { startup.enter(`room subscription restored (${Math.max(0, Date.now() - recoveryStarted)}ms recovery)`, 35000); stage = 'room subscription'; }
     receivedRoom = true; failed = false; recoveryPhase = undefined; updateConnectionProgress();
     $('#connection').textContent = connection; $('#connection').classList.toggle('online', connection === 'Connected');
-    if (!ready && !loadingSource) startup.enter('room data received', 35000);
+    if (!ready && !loadingSource && !failedPdfSource) startup.enter('room data received', 35000);
     const first = !room; const previous = room?.position; room = next; const wasControl = controlsRoom; owner = service.isMaster(next); controlsRoom = service.canControl();
     if (restored && ready && !publisher) publisher = new PositionPublisher(position => service.publish(position), positionError);
     if (wasControl !== controlsRoom) {
@@ -379,7 +392,9 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
     $('#role').textContent = owner ? 'Master' : controlsRoom ? 'Controller' : 'Follower';
     searchButton.hidden = !controlsRoom;
     const source = next.sheet?.id || 'pdf';
+    if (failedPdfSource === source) { lastSequence = Math.max(lastSequence, next.position.sequence || 0); if (restored) startup.pause(); return; }
     if (first || (loadingSource ? source !== loadingSource : source !== loadedSource)) {
+      failedPdfSource = undefined; rejectPdfStall = undefined;
       interruptPinch();
       const revision = ++sourceRevision; loadingSource = source; ready = false; lastPublished = '';
       publisher?.stop(); publisher = undefined; updateFollow();
@@ -387,18 +402,54 @@ async function setupRoom(code: string, token: number, startup: StartupGuard) {
       $<HTMLButtonElement>('#share').disabled = false;
       progress.startDocument(Boolean(next.sheet && !isPdfFile(next.sheet)));
       startup.enter('document loading', 50000);
+      const transfers: string[] = [];
+      const current = () => token === generation && revision === sourceRevision;
       try {
-        if (next.sheet && !isPdfFile(next.sheet)) await viewer!.loadSheet(next.sheet); else await viewer!.load(next.sheet && isPdfFile(next.sheet) ? next.sheet.pdfUrl : next.pdfUrl, value => {
-          if (token === generation && revision === sourceRevision) { progress.progress(value); if (!recoveryPhase) startup.enter(value.stage === 'download' ? 'PDF download' : 'PDF page preparation', 50000); }
-        });
-        if (token !== generation || revision !== sourceRevision) return;
+        if (next.sheet && !isPdfFile(next.sheet)) await viewer!.loadSheet(next.sheet);
+        else {
+          const url = next.sheet ? next.sheet.pdfUrl : next.pdfUrl;
+          for (let number = 1; number <= 2; number++) {
+            const transfer = new PdfTransfer(number, manualRetry || number > 1);
+            let active = true;
+            const stalled = new Promise<never>((_, reject) => { rejectPdfStall = reject; });
+            try {
+              const load = viewer!.load(url, value => {
+                if (!active || !current()) return;
+                progress.progress(value);
+                if (!recoveryPhase) startup.enter(value.stage === 'download' ? 'PDF download' : 'PDF page preparation', 50000);
+              }, transfer);
+              await Promise.race([load, stalled]);
+              if (number === 2 && current()) {
+                transfers.push(transfer.describe());
+                captureErrorDetails(new Error('Automatic PDF retry succeeded.'), { ...startup.context('PDF download recovery'), transfers });
+              }
+              break;
+            } catch (error) {
+              if (!current()) return;
+              transfers.push(transfer.describe() + ' - ' + errorText(error));
+              const status = transfer.status ?? (error as { status?: number })?.status;
+              if (number === 2 || transfer.preparing || (status && status >= 400 && status < 500 && status !== 408 && status !== 429)) throw error;
+              viewer!.cancelLoad();
+              progress.startDocument(false, true);
+              if (!recoveryPhase) startup.enter('retrying PDF download', 50000);
+            } finally {
+              active = false;
+              if (current()) rejectPdfStall = undefined;
+            }
+          }
+        }
+        if (!current()) return;
         loadedSource = source; loadingSource = '';
         progress.documentDone();
         publisher = new PositionPublisher(position => service.publish(position), positionError);
         ready = true;
         viewer!.follow(room!.position, true, true); updateFollow();
         if (!recoveryPhase) startup.complete();
-      } catch (error) { if (token !== generation || revision !== sourceRevision) return; unavailable('Could not open the songbook', `${errorText(error)} Try again, or return home to join another room.`, error, 'document loading'); }
+      } catch (error) {
+        if (!current()) return;
+        if (transfers.length) failedPdfSource = source;
+        unavailable('Could not open the songbook', errorText(error), error, 'document loading', transfers.length ? transfers : undefined);
+      }
     } else if (ready && (wasControl !== controlsRoom || service.shouldFollow(next.position, following)) && ((next.position.sequence || 0) > lastSequence || wasControl !== controlsRoom)) {
       // Atomic source/destination switches omit writerId; honor those and legacy
       // positions immediately rather than treating them as ordinary scroll echoes.

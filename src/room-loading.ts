@@ -27,10 +27,10 @@ export class RoomLoading {
     }
     this.connectionRow.text.textContent = label; this.connectionRow.row.hidden = done; this.refresh();
   }
-  startDocument(images = false) {
+  startDocument(images = false, retry = false) {
     if (!this.alive) return;
     this.documentKey = ''; this.documentRow.row.hidden = false; this.documentRow.bar.removeAttribute('value');
-    this.documentRow.text.textContent = images ? 'Preparing images…' : 'Downloading PDF…'; this.documentHeartbeat(); this.refresh();
+    this.documentRow.text.textContent = images ? 'Preparing images…' : retry ? 'Retrying PDF download...' : 'Downloading PDF…'; this.documentHeartbeat(); this.refresh();
   }
   progress(value: DocumentProgress) {
     if (!this.alive || this.documentRow.row.hidden || !Number.isFinite(value.loaded) || value.loaded < 0) return;

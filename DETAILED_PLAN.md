@@ -545,3 +545,5 @@ Release acceptance (2026-10-30): the user accepted the deployed version and requ
 - [x] Add unit/HTTP regression coverage and update architecture, README and manual tests.
 - [ ] Verify real-device scrolling with network latency and multiple editors.
 - [x] Deploy updated Database rules and pass the updated cloud control check before publishing Hosting (2026-10-14).
+
+- [x] Keep the subscription active across PDF retries, retry transient transfers once, capture both attempt outcomes and ignore completed-load progress. Physical iPhone acceptance is tracked in TESTING.md.
